@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Monthly Expense Tracker</title>
+<meta name="claude:search" content="A monthly budget app. Enter salary, expenses and loan instalments in ringgit, and see the balance and the number of repayments left. A clean, phone-friendly expense tracker.">
+<style>
+:root{color-scheme:light;--bg:#eef3f1;--card:#fff;--ink:#14302b;--mute:#536b66;--line:#cfdcd8;--accent:#0b6e5f;--bad:#b3261e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0f1b19;--card:#172724;--ink:#e6f0ed;--mute:#9db5af;--line:#304541;--accent:#5fc7b3;--bad:#ff9a90}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0f1b19;--card:#172724;--ink:#e6f0ed;--mute:#9db5af;--line:#304541;--accent:#5fc7b3;--bad:#ff9a90}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:16px}
+h1{font-size:1.3rem;margin:0 0 12px}h2{font-size:1.05rem;margin:0 0 8px}
+section{background:var(--card);border-radius:10px;padding:14px;margin-top:14px}
+input,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px;min-width:0;width:100%}
+button{width:auto;cursor:pointer;color:var(--accent);font-weight:600}
+:focus-visible{outline:2px solid var(--accent)}
+label{display:block;font-size:.85rem;color:var(--mute)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.row{display:grid;grid-template-columns:1fr 8rem auto;gap:6px;margin-bottom:6px}
+.loan{border-top:1px solid var(--line);padding:10px 0}
+#bal{font-size:2.2rem;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+#bal.neg{color:var(--bad)}.mute{color:var(--mute);font-size:.9rem}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+</style></head><body><main>
+<h1>Monthly expense tracker</h1>
+<label>Month<input type="month" id="month"></label>
+<section><div class="mute">Balance this month</div><div id="bal">…</div><div class="mute" id="sum"></div><div class="mute" id="status" role="status">Loading…</div></section>
+<fieldset id="app" disabled style="border:0;padding:0;margin:0;min-width:0">
+<section><h2>Income</h2><div class="two"><label>Salary (RM)<input type="number" inputmode="decimal" id="salary"></label><label>Other income (RM)<input type="number" inputmode="decimal" id="other"></label></div></section>
+<section><h2>Expenses</h2><div id="items"></div><div class="acts"><button id="add">Add expense</button><button id="copy">Copy last month</button></div></section>
+<section><h2>Loan repayments</h2><div id="loans"></div><div class="acts"><button id="addLoan">Add loan</button></div></section>
+</fieldset></main>
+<script>
+const $=id=>document.getElementById(id);
+let S={months:{},loans:[]},ref=null,timer,busy=false,dirty=false;
+const rm=v=>(v<0?"−":"")+"RM "+Math.abs(v).toLocaleString("en-MY",{minimumFractionDigits:2,maximumFractionDigits:2});
+const idx=s=>{const[y,m]=s.split("-").map(Number);return y*12+m-1};
+const key=i=>Math.floor(i/12)+"-"+String(i%12+1).padStart(2,"0");
+const now=new Date();$("month").value=key(now.getFullYear()*12+now.getMonth());
+let cur=$("month").value;
+const blank=()=>({salary:"",other:"",items:["Rent / housing","Utilities","Groceries","Transport"].map(n=>({n,a:""}))});
+const M=()=>S.months[cur]||(S.months[cur]=blank());
+function el(tag,props,...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+function field(o,k,type,label){const i=el("input",{type,value:o[k]??""});i.setAttribute("aria-label",label);if(type==="number")i.inputMode="decimal";i.oninput=()=>{o[k]=i.value;changed()};return i}
+function del(list,n){return el("button",{textContent:"✕",ariaLabel:"Remove",onclick:e=>{const b=e.target;if(b.textContent==="✕"){b.textContent="Remove?";return}list.splice(n,1);changed();render()}})}
+function render(){
+ const m=M();$("salary").value=m.salary;$("other").value=m.other;
+ $("items").replaceChildren(...m.items.map((x,n)=>el("div",{className:"row"},field(x,"n","text","Expense name"),field(x,"a","number","Amount in RM"),del(m.items,n))));
+ $("loans").replaceChildren(...S.loans.map((l,n)=>{
+  const lab=(t,k,type)=>el("label",{},t,field(l,k,type,t));
+  return el("div",{className:"loan"},el("div",{className:"two"},lab("Loan name","n","text"),lab("Monthly payment (RM)","a","number"),lab("Total no. of payments","total","number"),lab("Payments left","left","number"),lab("Counting from month","from","month"),el("div",{className:"acts"},del(S.loans,n))),el("div",{className:"mute",id:"info"+n}))}));
+ totals();
+}
+function totals(){
+ const m=M(),n=v=>Number(v)||0;let spent=m.items.reduce((t,x)=>t+n(x.a),0),loan=0;
+ S.loans.forEach((l,i)=>{
+  const e=$("info"+i);if(!l.from){e.textContent="Choose the month to count from.";return}
+  const d=idx(cur)-idx(l.from),left=n(l.left),after=Math.max(0,left-Math.max(0,d+1));
+  if(d>=0&&d<left)loan+=n(l.a);
+  e.textContent=after+" payments left after this month ("+rm(after*n(l.a))+")"+(n(l.total)?", "+Math.max(0,n(l.total)-after)+" of "+n(l.total)+" paid":"");
+ });
+ const income=n(m.salary)+n(m.other),b=income-spent-loan;
+ $("bal").textContent=rm(b);$("bal").className=b<0?"neg":"";
+ $("sum").textContent="Income "+rm(income)+", expenses "+rm(spent)+", repayments "+rm(loan);
+}
+function changed(){totals();dirty=true;$("status").textContent="Saving…";clearTimeout(timer);timer=setTimeout(save,700)}
+async function save(){
+ if(busy)return;busy=true;dirty=false;
+ try{const data=JSON.parse(JSON.stringify(S));
+  if(ref)await ref.set(data);else localStorage.setItem("tracker",JSON.stringify(data));
+  $("status").textContent=ref?"Saved to your account":"Saved on this device only";
+ }catch(e){$("status").textContent="Not saved. Your next change will try again."}
+ busy=false;if(dirty)save();
+}
+$("month").onchange=()=>{if($("month").value){cur=$("month").value;render()}};
+["salary","other"].forEach(k=>$(k).oninput=()=>{M()[k]=$(k).value;changed()});
+$("add").onclick=()=>{M().items.push({n:"",a:""});changed();render()};
+$("addLoan").onclick=()=>{S.loans.push({n:"",a:"",total:"",left:"",from:cur});render();changed()};
+$("copy").onclick=()=>{const p=S.months[key(idx(cur)-1)];if(!p){$("status").textContent="Last month has nothing to copy.";return}S.months[cur]=JSON.parse(JSON.stringify(p));changed();render()};
+(async()=>{
+ const slow=setTimeout(()=>$("status").textContent="Still loading. Check your connection.",10000);
+ try{
+  const c=window.claude,db=c&&await c.use("db"),user=c&&await c.use("user");
+  let data;
+  if(db&&user){ref=db.doc("data/users/"+await user.id()+"/state");const s=await ref.get();if(s.exists)data=JSON.parse(JSON.stringify(s.data()))}
+  else{try{data=JSON.parse(localStorage.getItem("tracker"))}catch(e){}}
+  if(data)S={months:data.months||{},loans:data.loans||[]};
+  $("app").disabled=false;render();$("status").textContent=ref?"Changes save to your account":"Changes save on this device only";
+ }catch(e){$("status").textContent="Couldn't load your saved data. Reopen the page to try again."}
+ clearTimeout(slow);
+})();
+</script></body></html>
