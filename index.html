@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Monthly Expense Tracker</title>
-<meta name="claude:search" content="A monthly budget app. Enter salary, expenses and loan instalments in ringgit, and see the balance and the number of repayments left. A clean, phone-friendly expense tracker.">
+<meta name="claude:search" content="A monthly budget app. Enter salary, expenses and loan instalments in ringgit, and see the balance, total expenses and commitments, and the number of repayments left. A clean, phone-friendly expense tracker.">
 <style>
 :root{color-scheme:light;--bg:#eef3f1;--card:#fff;--ink:#14302b;--mute:#536b66;--line:#cfdcd8;--accent:#0b6e5f;--bad:#b3261e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0f1b19;--card:#172724;--ink:#e6f0ed;--mute:#9db5af;--line:#304541;--accent:#5fc7b3;--bad:#ff9a90}}
@@ -21,16 +21,20 @@ label{display:block;font-size:.85rem;color:var(--mute)}
 .loan{border-top:1px solid var(--line);padding:10px 0}
 #bal{font-size:2.2rem;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
 #bal.neg{color:var(--bad)}.mute{color:var(--mute);font-size:.9rem}
+.tot{display:flex;justify-content:space-between;gap:12px;padding:6px 0;font-variant-numeric:tabular-nums}
+.tot.all{border-top:1px solid var(--line);font-weight:700;font-size:1.15rem;padding-top:10px}
+.warn{color:var(--bad);font-size:.9rem}.warn:empty{display:none}
 .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
 </style></head><body><main>
 <h1>Monthly expense tracker</h1>
 <div class="acts" style="margin-bottom:10px"><button id="auth" disabled>Sign in with Google</button><button id="import" hidden>Import data</button></div>
 <label>Month<input type="month" id="month"></label>
 <section><div class="mute">Balance this month</div><div id="bal">…</div><div class="mute" id="sum"></div><div class="mute" id="status" role="status">Loading…</div></section>
+<section><h2>Total expenses and commitments</h2><div class="tot"><span>Expenses</span><span id="tExp"></span></div><div class="tot"><span>Loan repayments</span><span id="tLoan"></span></div><div class="tot all"><span>Total this month</span><span id="tAll"></span></div><div class="warn" id="tSkip"></div><div class="warn" id="tDupe"></div></section>
 <fieldset id="app" disabled style="border:0;padding:0;margin:0;min-width:0">
 <section><h2>Income</h2><div class="two"><label>Salary (RM)<input type="number" inputmode="decimal" id="salary"></label><label>Other income (RM)<input type="number" inputmode="decimal" id="other"></label></div></section>
 <section><h2>Expenses</h2><div id="items"></div><div class="acts"><button id="add">Add expense</button><button id="copy">Copy last month</button></div></section>
-<section><h2>Loan repayments</h2><div id="loans"></div><div class="acts"><button id="addLoan">Add loan</button></div></section>
+<section><h2>Loan repayments</h2><div id="loans"></div><div class="tot all"><span>Counted this month</span><span id="lSum"></span></div><div class="acts"><button id="addLoan">Add loan</button></div></section>
 </fieldset></main>
 <script>
 const $=id=>document.getElementById(id);
@@ -55,12 +59,26 @@ function render(){
 }
 function totals(){
  const m=M(),n=v=>Number(v)||0;let spent=m.items.reduce((t,x)=>t+n(x.a),0),loan=0;
+ let skipped=0,skippedSum=0;const dupes=[];
+ const same=v=>String(v||"").trim().toLowerCase(),has=v=>String(v??"").trim()!=="";
+ const name=k=>new Date(Math.floor(k/12),k%12,1).toLocaleDateString("en-GB",{month:"long",year:"numeric"});
  S.loans.forEach((l,i)=>{
-  const e=$("info"+i);if(!l.from){e.textContent="Choose the month to count from.";return}
-  const d=idx(cur)-idx(l.from),left=n(l.left),after=Math.max(0,left-Math.max(0,d+1));
-  if(d>=0&&d<left)loan+=n(l.a);
-  e.textContent=after+" payments left after this month ("+rm(after*n(l.a))+")"+(n(l.total)?", "+Math.max(0,n(l.total)-after)+" of "+n(l.total)+" paid":"");
+  const e=$("info"+i),pay=n(l.a),left=n(l.left),total=n(l.total),d=l.from?idx(cur)-idx(l.from):0;
+  const known=has(l.left)&&!!l.from;let why="";
+  if(has(l.left)&&left<=0)why="no payments left";
+  else if(l.from&&d<0)why="counting starts in "+name(idx(l.from));
+  else if(known&&d>=left)why="last payment was in "+name(idx(l.from)+Math.ceil(left)-1);
+  e.className=why&&pay?"warn":"mute";
+  if(why){if(pay){skipped++;skippedSum+=pay}e.textContent="Not counted this month: "+why+".";return}
+  loan+=pay;
+  if(pay&&m.items.some(x=>n(x.a)&&(n(x.a)===pay||same(x.n)&&same(x.n)===same(l.n))))dupes.push(l.n||"A loan");
+  if(!known){e.textContent="Counted this month. Fill in "+(l.from?"payments left":"the month to count from")+" to see what remains.";return}
+  const after=Math.max(0,left-d-1);
+  e.textContent=after+" payments left after this month ("+rm(after*pay)+")"+(total?", "+Math.max(0,total-after)+" of "+total+" paid":"");
  });
+ $("tExp").textContent=rm(spent);$("tLoan").textContent=$("lSum").textContent=rm(loan);$("tAll").textContent=rm(spent+loan);
+ $("tSkip").textContent=skipped?skipped+(skipped===1?" loan":" loans")+" worth "+rm(skippedSum)+" a month not counted this month. The reason is shown under each loan.":"";
+ $("tDupe").textContent=dupes.length?"Possibly counted twice: "+dupes.join(", ")+". An expense has the same name or amount.":"";
  const income=n(m.salary)+n(m.other),b=income-spent-loan;
  $("bal").textContent=rm(b);$("bal").className=b<0?"neg":"";
  $("sum").textContent="Income "+rm(income)+", expenses "+rm(spent)+", repayments "+rm(loan);
